@@ -41,7 +41,7 @@ GATEWAY_SERVICE = "az1-gateway"
 GATEWAY_PORT = 15971
 # 改成你这台服务器的公网 IP（装机脚本 install.sh 会自动填；换 IP 安全闸
 # 也用它判断“网关本机”那台节点，填错会导致该保护失效）。
-GATEWAY_PUBLIC_IP = "152.67.155.56"  # the box this panel/gateway runs on
+GATEWAY_PUBLIC_IP = "203.0.113.1"  # 示例地址（文档保留段）；装机脚本会填成真 IP
 
 _lock = threading.Lock()
 _sessions = set()
@@ -69,7 +69,7 @@ def load_nodes():
 
 
 HY2_CONFIG = "/opt/hy2-gateway/config.json"
-HY2_HOST = "ldarm.810625.xyz"  # HY2 随机口的域名（改成你自己的域名或服务器 IP）
+HY2_HOST = "hy2.example.com"  # HY2 随机口的域名（改成你自己的域名或服务器 IP）
 HY2_RAND_PORT = 15000
 
 

@@ -21,7 +21,7 @@ Config (JSON):
     "upstreams": [
       {"name": "london", "host": "127.0.0.1", "port": 58711,
        "user": null, "pass": null},
-      {"name": "paris", "host": "141.253.101.97", "port": 15972,
+      {"name": "paris", "host": "203.0.113.10", "port": 15972,
        "user": "parisgw", "pass": "..."}
     ]
   }

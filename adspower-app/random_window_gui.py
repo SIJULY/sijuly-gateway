@@ -72,10 +72,10 @@ HERE = _base_dir()
 OPENER = os.path.join(HERE, "adspower-random-open.py")
 LOG_FILE = "/tmp/random-window-gui.log"
 
-# 节点名 -> 出口 IP（2026-12-04 08:37 面板值）；面板上换过 IP 后新 IP 存在
-# ~/.adspower-random-nodes.json 里，下次启动读出来覆盖这里。
-_BASE_NODE_IPS = {"伦敦3-ARM-1": "132.145.27.251", "伦敦3-ARM-2": "132.145.31.217",
-                  "伦敦3-ARM-3": "130.162.162.1", "伦敦3-ARM-4": "145.241.248.22"}
+# 节点名 -> 出口 IP（示例地址，203.0.113.x 是文档保留段，改成你自己的）；
+# 面板上换过 IP 后新 IP 存在 ~/.adspower-random-nodes.json 里，下次启动读出来覆盖这里。
+_BASE_NODE_IPS = {"伦敦3-ARM-1": "203.0.113.11", "伦敦3-ARM-2": "203.0.113.12",
+                  "伦敦3-ARM-3": "203.0.113.13", "伦敦3-ARM-4": "203.0.113.14"}
 
 
 def _node_ips():
@@ -119,7 +119,7 @@ def _log(msg):
 
 
 def parse_ip(text):
-    """"伦敦3-ARM-3 (130.162.162.1)" -> br3；"随机" -> random。"""
+    """"伦敦3-ARM-3 (203.0.113.13)" -> br3；"随机" -> random。"""
     if not text or text == "随机":
         return "random"
     for name, node in IP_TO_NODE.items():

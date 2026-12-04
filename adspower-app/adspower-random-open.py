@@ -67,12 +67,12 @@ AdsPower 没开时自动拉起 /Applications/AdsPower Global.app，等接口通�
 新建环境时 create 后再 update 一次把指纹压实（否则 ostype 不生效），
 代理有时写不进去，再写一次并读回校验（照 AZ1 ads_client.py 的实测写法）。
 
-后缀 -> 节点 -> 出口 IP（2026-12-04 08:37 面板值，ARM-4 经窗口实测核对；
+后缀 -> 节点 -> 出口 IP（示例地址，203.0.113.x 是文档保留段；
 节点换过 IP 后以窗口里 api.ipify.org 为准，节点名不会变）：
-  br1 -> 伦敦3-ARM-2 -> 145.241.243.184
-  br2 -> 伦敦3-ARM-1 -> 132.145.27.251
-  br3 -> 伦敦3-ARM-3 -> 130.162.162.1
-  br4 -> 伦敦3-ARM-4 -> 145.241.248.22
+  br1 -> 伦敦3-ARM-2 -> 203.0.113.12
+  br2 -> 伦敦3-ARM-1 -> 203.0.113.11
+  br3 -> 伦敦3-ARM-3 -> 203.0.113.13
+  br4 -> 伦敦3-ARM-4 -> 203.0.113.14
 """
 import getpass
 import json
@@ -89,20 +89,21 @@ BASE = "http://127.0.0.1:50325"
 API_KEY = os.environ.get("ADS_API_KEY", "").strip()
 ADS_GW_PASS = os.environ.get("ADS_GW_PASS", "").strip()
 # 网关地址（改成你自己的网关 IP:端口；环境变量优先）
-GW_HOST = os.environ.get("AZ1_GW_HOST", "152.67.155.56")
+# 默认值是文档保留段 203.0.113.x，只是占位，不能真连。
+GW_HOST = os.environ.get("AZ1_GW_HOST", "203.0.113.1")
 GW_PORT = os.environ.get("AZ1_GW_PORT", "15971")
 NODES = {
-    "br1": ("伦敦3-ARM-2", "132.145.31.217"),
-    "br2": ("伦敦3-ARM-1", "132.145.27.251"),
-    "br3": ("伦敦3-ARM-3", "130.162.162.1"),
-    "br4": ("伦敦3-ARM-4", "145.241.248.22"),
+    "br1": ("伦敦3-ARM-2", "203.0.113.12"),
+    "br2": ("伦敦3-ARM-1", "203.0.113.11"),
+    "br3": ("伦敦3-ARM-3", "203.0.113.13"),
+    "br4": ("伦敦3-ARM-4", "203.0.113.14"),
 }
 # 网关密码存家目录固定位置：打包成 App 后 opener 在临时目录里跑，放脚本旁边会丢
 PASS_FILE = os.path.expanduser("~/.adspower-random-gwpass")
 
 # AZ1 网关面板（App 里“更换 IP”调它；登录是明文 HTTP，和浏览器里登录面板一样）
 # 改成你自己的面板地址；环境变量优先
-PANEL_BASE = os.environ.get("AZ1_PANEL_URL", "http://152.67.155.56:15973").rstrip("/")
+PANEL_BASE = os.environ.get("AZ1_PANEL_URL", "http://203.0.113.1:15973").rstrip("/")
 PANEL_PASS_FILE = os.path.expanduser("~/.adspower-random-panelpass")
 # 面板上换过 IP 后，GUI/ opener 把新 IP 写进这个文件；下次启动读出来覆盖 NODES 表，
 # 免得印出来的 IP 还是旧的（路由走 br 后缀，不受影响）。
