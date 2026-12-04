@@ -803,7 +803,7 @@ a{color:#93c5fd}
 <div class="grid">
 <div><label>名称</label><input type="text" id="f_name" placeholder="如 london"></div>
 <div><label>主机（IP 或域名）</label><input type="text" id="f_host" placeholder="如 143.47.234.137"></div>
-<div><label>域名（换 IP 后自动改 A 记录，可空）</label><input type="text" id="f_domain" placeholder="如 node1.example.com"></div>
+<div><label>域名</label><input type="text" id="f_domain" placeholder="如 node1.example.com"></div>
 <div><label>端口</label><input type="number" id="f_port" placeholder="如 37970" min="1" max="65535"></div>
 <div><label>用户名（可空）</label><input type="text" id="f_user" placeholder="可空"></div>
 <div><label>密码（可空）</label><input type="password" id="f_pass" placeholder="可空"></div>
