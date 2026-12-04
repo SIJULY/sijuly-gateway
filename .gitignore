@@ -1,0 +1,20 @@
+# 运行期凭据与状态（只存在服务器上，绝不进仓库）
+gateway/upstreams.json
+gateway/panel.json
+gateway/oci_accounts.json
+gateway/rotate_config.json
+gateway/rotate_state.json
+gateway/usage.json
+# 本地测试产物
+gateway/test-*.json
+gateway/test-*.log
+# Python 缓存
+__pycache__/
+*.pyc
+# Mac
+.DS_Store
+# PyInstaller 打包产物
+adspower-app/dist/
+adspower-app/build/
+adspower-app/*.spec
+adspower-app/.venv-build/
