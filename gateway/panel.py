@@ -29,11 +29,17 @@ try:
 except Exception:  # pragma: no cover - oci_client.py ships beside panel.py
     OciClient = None
     OciError = Exception
+try:
+    from cloudflare import CloudflareClient, CfError
+except Exception:  # pragma: no cover - cloudflare.py ships beside panel.py
+    CloudflareClient = None
+    CfError = Exception
 
 BASE = "/opt/az1-gateway"
 UPSTREAMS_FILE = os.path.join(BASE, "upstreams.json")
 PANEL_FILE = os.path.join(BASE, "panel.json")
 OCI_ACCOUNTS_FILE = os.path.join(BASE, "oci_accounts.json")
+CF_FILE = os.path.join(BASE, "cloudflare.json")
 ROTATE_STATE_FILE = os.path.join(BASE, "rotate_state.json")
 ROTATE_CONFIG_FILE = os.path.join(BASE, "rotate_config.json")
 USAGE_FILE = os.path.join(BASE, "usage.json")
@@ -161,6 +167,27 @@ def save_oci_accounts(accounts):
         fh.write("\n")
     os.chmod(tmp, 0o600)
     os.replace(tmp, OCI_ACCOUNTS_FILE)
+
+
+# ------------------------------------------- Cloudflare (panel-only)
+# API Token for the DNS update after a rotate. Stored only here, in
+# cloudflare.json (600), never echoed back to the frontend.
+
+def load_cf_token():
+    try:
+        with open(CF_FILE, encoding="utf-8") as fh:
+            return str(json.load(fh).get("token", "") or "").strip()
+    except Exception:
+        return ""
+
+
+def save_cf_token(token):
+    tmp = CF_FILE + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as fh:
+        json.dump({"token": token}, fh, indent=2)
+        fh.write("\n")
+    os.chmod(tmp, 0o600)
+    os.replace(tmp, CF_FILE)
 
 
 def masked_account(a):
@@ -325,13 +352,13 @@ def load_usage():
         return {}
 
 
-def record_rotation(node_name, trigger, ok, old_ip, new_ip, error=""):
+def record_rotation(node_name, trigger, ok, old_ip, new_ip, error="", dns=""):
     with _lock:
         state = load_rotate_state()
         entry = {"time": time.strftime("%Y-%m-%d %H:%M:%S"),
                  "node": node_name, "trigger": trigger, "ok": bool(ok),
                  "old_ip": old_ip or "", "new_ip": new_ip or "",
-                 "error": error or ""}
+                 "error": error or "", "dns": dns or ""}
         hist = state.get("history", [])
         hist.insert(0, entry)
         state["history"] = hist[:100]
@@ -399,6 +426,13 @@ def validate_node(n):
     n["auto_rotate"] = bool(n.get("auto_rotate", False))
     if n["auto_rotate"] and not (n["oci_account"] and n["oci_instance"]):
         return False, "开“用完自动换 IP”前，要先选 OCI 账号并填实例 OCID"
+    # Domain (optional): after a rotate, the panel re-points this
+    # domain's A record at the new IP via Cloudflare. Empty = skip.
+    n["domain"] = str(n.get("domain") or "").strip().lower().rstrip(".")
+    if n["domain"]:
+        if not re.match(r"^(?!-)[A-Za-z0-9-]{1,63}(\.[A-Za-z0-9-]{1,63})*\.[A-Za-z]{2,}$",
+                        n["domain"]):
+            return False, "域名格式不对（如 node1.example.com）"
     return True, ""
 
 
@@ -499,6 +533,28 @@ def test_node(host, port, user, pw, timeout=15):
 # rotation the node address is an IP, not the old domain) -> restart
 # the gateway -> test the node through the new IP.
 
+def _update_node_dns(node, new_ip):
+    """After a rotate, re-point the node's domain A record at the new
+    IP via Cloudflare. Returns "" when the node has no domain (skip),
+    otherwise one short sentence with the outcome. A DNS failure never
+    fails the rotate itself — the IP already changed."""
+    domain = (node.get("domain") or "").strip()
+    if not domain:
+        return ""
+    if CloudflareClient is None:
+        return "域名 %s 未更新：服务器上缺少 cloudflare.py" % domain
+    token = load_cf_token()
+    if not token:
+        return "域名 %s 未更新：没配 Cloudflare API Token，先在面板里填" % domain
+    try:
+        return "域名 %s：%s" % (domain,
+                               CloudflareClient(token).update_a_record(domain, new_ip))
+    except CfError as e:
+        return "域名 %s 更新失败：%s" % (domain, e)
+    except Exception as e:
+        return "域名 %s 更新失败：%s" % (domain, e)
+
+
 def rotate_node_ip(node, trigger, account=None):
     """Rotate one bound node's public IP. Returns (ok, new_ip, message).
 
@@ -585,12 +641,17 @@ def rotate_node_ip(node, trigger, account=None):
         _dirty[0] = False
         ok, ip, ms = test_node(new_ip, node.get("port"),
                                node.get("user") or "", node.get("pass") or "")
-        record_rotation(name, trigger, True, old_ip, new_ip, "")
+        dns_msg = _update_node_dns(node, new_ip)
+        record_rotation(name, trigger, True, old_ip, new_ip, "", dns_msg)
         if ok:
-            return True, new_ip, ("换 IP 成功：%s → %s，测通出口 %s（%dms）"
-                                  % (old_ip, new_ip, ip, ms))
-        return True, new_ip, ("换 IP 成功：%s → %s，但刚测不通（%s），"
-                              "等一会儿再点测试" % (old_ip, new_ip, ip))
+            msg = ("换 IP 成功：%s → %s，测通出口 %s（%dms）"
+                   % (old_ip, new_ip, ip, ms))
+        else:
+            msg = ("换 IP 成功：%s → %s，但刚测不通（%s），"
+                   "等一会儿再点测试" % (old_ip, new_ip, ip))
+        if dns_msg:
+            msg += "；" + dns_msg
+        return True, new_ip, msg
     finally:
         lock.release()
 
@@ -736,12 +797,13 @@ a{color:#93c5fd}
 <table><thead><tr><th>名称</th><th>主机</th><th>端口</th><th>用户名</th><th>OCI 账号 / 实例</th><th>用完自动换 IP</th><th>上次使用</th><th>启用</th><th>操作</th></tr></thead>
 <tbody id="nodes"></tbody></table>
 <div class="msg" id="nodemsg"></div>
-<p class="hint">“换 IP”在下面 OCI 账号卡里绑好账号和实例后才能用：删旧临时公网 IP、建新 IP，节点主机自动改成新 IP（域名会被新 IP 替换），再重启网关、测通。网关本机那台禁止换 IP。</p></div>
+<p class="hint">“换 IP”在下面 OCI 账号卡里绑好账号和实例后才能用：删旧临时公网 IP、建新 IP，节点主机自动改成新 IP（域名会被新 IP 替换），再重启网关、测通。节点里填了“域名”的，换完还会自动把该域名的 A 记录改成新 IP（下面 Cloudflare 卡里配好 Token 才行）。网关本机那台禁止换 IP。</p></div>
 
 <div class="card"><h2 id="formtitle">添加节点（SOCKS5）</h2>
 <div class="grid">
 <div><label>名称</label><input type="text" id="f_name" placeholder="如 london"></div>
 <div><label>主机（IP 或域名）</label><input type="text" id="f_host" placeholder="如 143.47.234.137"></div>
+<div><label>域名（换 IP 后自动改 A 记录，可空）</label><input type="text" id="f_domain" placeholder="如 node1.example.com"></div>
 <div><label>端口</label><input type="number" id="f_port" placeholder="如 37970" min="1" max="65535"></div>
 <div><label>用户名（可空）</label><input type="text" id="f_user" placeholder="可空"></div>
 <div><label>密码（可空）</label><input type="password" id="f_pass" placeholder="可空"></div>
@@ -786,6 +848,14 @@ a{color:#93c5fd}
 <span class="hint" style="margin:0">选 CloudManager 桌面版导出的 oci_profiles_backup.json（同格式也行）：同别名跳过不覆盖，缺字段或私钥不是 PEM 的跳过。</span>
 </div>
 <div class="msg" id="ocimsg"></div></div>
+
+<div class="card"><h2>Cloudflare（换 IP 后自动改域名，可选）</h2>
+<p class="hint" style="margin-top:0">Token 只存在这台机器的 <span class="mono">cloudflare.json</span>（600 权限），保存后不再回显。去 Cloudflare 后台 → 我的个人资料 → API 令牌，新建一个令牌，权限要 <b>Zone:DNS:Edit</b> 和 <b>Zone:Zone:Read</b>（“Edit zone DNS”模板就带这两个），区域选你的域名所在的 zone。节点里填了域名后，换 IP 成功后会自动把该域名的 A 记录改成新 IP（没有就新建一条，代理状态和 TTL 保持原样）；没填域名或没配 Token 的节点不受影响。</p>
+<div class="row"><input type="password" id="cf_token" placeholder="Cloudflare API Token" style="flex:1;min-width:200px">
+<button class="okbtn" onclick="saveCf()">保存 Token</button>
+<button class="ghost" onclick="verifyCf()">验证</button>
+<span class="mono" id="cfstatus" style="font-size:12px;color:#9ca3af"></span></div>
+<div class="msg" id="cfmsg"></div></div>
 
 <div class="card"><h2>用完自动换 IP</h2>
 <p class="hint" style="margin-top:0">触发只有两种：① 网关发现某节点用过、且空闲满下面这个分钟数（0 = 不按空闲自动换）；② 一个号跑完后由 AZ1/脚本调精确接口（见 token）。网关自己看不到“账号跑完了”，所以空闲判定是近似的：跑单中途等验证码、等 3DS 的空闲如果比这个值长，换 IP 会等到真正空闲才动手，正在跑的连接不会被断。换 IP 时节点先确认没有在用连接，保留 IP 和网关本机那台直接拒绝。</p>
@@ -841,7 +911,7 @@ function load(){
     window._nodes=j.nodes;
     renderNodes();
   }).catch(function(e){msg('nodemsg','加载失败: '+e);});
-  loadOci();loadRotate();
+  loadOci();loadRotate();loadCf();
 }
 function renderNodes(){
   var nodes=window._nodes||[];
@@ -851,7 +921,7 @@ function renderNodes(){
     var oci=(n.oci_account?esc((ociAccounts.filter(function(a){return a.id===n.oci_account;})[0]||{}).alias||n.oci_account):'-')
       +(n.oci_instance_name?' / '+esc(n.oci_instance_name):(n.oci_instance?' / 实例已绑':''));
     var tr=document.createElement('tr');
-    tr.innerHTML='<td>'+esc(n.name)+'</td><td class="mono">'+esc(n.host)+'</td><td>'+esc(n.port)+'</td><td class="mono">'+esc(n.user||'-')+'</td>'
+    tr.innerHTML='<td>'+esc(n.name)+'</td><td class="mono">'+esc(n.host)+(n.domain?'<br><span style="color:#9ca3af;font-size:12px">'+esc(n.domain)+'</span>':'')+'</td><td>'+esc(n.port)+'</td><td class="mono">'+esc(n.user||'-')+'</td>'
       +'<td>'+oci+'</td><td>'+(n.auto_rotate?'✅':'—')+'</td>'
       +'<td>'+(r.last_end?fmtTime(r.last_end):'-')+(r.active?'（在用 '+r.active+'）':'')+'</td>'
       +'<td>'+(n.enabled?'✅':'—')+'</td>'
@@ -897,12 +967,33 @@ function loadRotate(){
     var tb=document.getElementById('rothist');tb.innerHTML='';
     (j.history||[]).forEach(function(h){
       var tr=document.createElement('tr');
-      tr.innerHTML='<td>'+esc(h.time)+'</td><td>'+esc(h.node)+'</td><td>'+esc(h.trigger)+'</td><td class="mono">'+esc(h.old_ip||'-')+' → '+esc(h.new_ip||'-')+'</td><td>'+(h.ok?'✅':'❌ '+esc(h.error||''))+'</td>';
+      tr.innerHTML='<td>'+esc(h.time)+'</td><td>'+esc(h.node)+'</td><td>'+esc(h.trigger)+'</td><td class="mono">'+esc(h.old_ip||'-')+' → '+esc(h.new_ip||'-')+'</td><td>'+(h.ok?'✅':'❌ '+esc(h.error||''))+(h.dns?'<br><span style="color:#9ca3af;font-size:12px">'+esc(h.dns)+'</span>':'')+'</td>';
       tb.appendChild(tr);
     });
     if(!(j.history||[]).length)tb.innerHTML='<tr><td colspan="5" style="color:#9ca3af">还没有换 IP 记录</td></tr>';
     renderNodes();
   });
+}
+function loadCf(){
+  api('/api/cloudflare/status').then(function(j){
+    if(!j.ok)return;
+    document.getElementById('cfstatus').textContent=j.configured?'Token 已配置':'Token 未配置';
+  });
+}
+function saveCf(){
+  var t=document.getElementById('cf_token').value.trim();
+  if(!t){msg('cfmsg','先填 Token');return;}
+  api('/api/cloudflare/token',{token:t}).then(function(j){
+    if(j.ok){msg('cfmsg','✅ 已保存。Token 只存本机，不再回显。',true);document.getElementById('cf_token').value='';loadCf();}
+    else{msg('cfmsg',j.error||'保存失败');}
+  }).catch(function(e){msg('cfmsg','请求失败: '+e);});
+}
+function verifyCf(){
+  msg('cfmsg','正在验证 Token …');
+  api('/api/cloudflare/verify',{}).then(function(j){
+    if(j.ok){msg('cfmsg','✅ Token 有效（状态：'+(j.status||'active')+'）',true);}
+    else{msg('cfmsg','❌ '+(j.error||'验证失败'));}
+  }).catch(function(e){msg('cfmsg','请求失败: '+e);});
 }
 var editingOci=null;
 function resetOciForm(){editingOci=null;['o_alias','o_region','o_tenancy','o_user','o_fp','o_key'].forEach(function(id){document.getElementById(id).value='';});msg('ocimsg','');}
@@ -979,11 +1070,12 @@ function logout(){fetch('/api/logout',{method:'POST'}).then(function(){location.
 function copyLine(id){var t=document.getElementById(id).textContent;
   if(navigator.clipboard){navigator.clipboard.writeText(t);}else{var i=document.createElement('textarea');i.value=t;document.body.appendChild(i);i.select();document.execCommand('copy');i.remove();}}
 function resetForm(){editing=null;document.getElementById('formtitle').textContent='添加节点（SOCKS5）';
-  ['f_name','f_host','f_port','f_user','f_pass','f_oci_instance','f_oci_instance_name'].forEach(function(id){document.getElementById(id).value='';});
+  ['f_name','f_host','f_domain','f_port','f_user','f_pass','f_oci_instance','f_oci_instance_name'].forEach(function(id){document.getElementById(id).value='';});
   document.getElementById('f_oci_account').value='';
   document.getElementById('f_enabled').checked=true;document.getElementById('f_auto_rotate').checked=false;msg('formmsg','');}
 function formNode(){return {name:document.getElementById('f_name').value.trim(),
   host:document.getElementById('f_host').value.trim(),
+  domain:document.getElementById('f_domain').value.trim(),
   port:parseInt(document.getElementById('f_port').value,10),
   user:document.getElementById('f_user').value,
   pass:document.getElementById('f_pass').value,
@@ -1005,6 +1097,7 @@ function editNode(name){
     if(!n)return;
     editing=name;document.getElementById('formtitle').textContent='编辑节点：'+name+'（SOCKS5）';
     document.getElementById('f_name').value=n.name;document.getElementById('f_host').value=n.host;
+    document.getElementById('f_domain').value=n.domain||'';
     document.getElementById('f_port').value=n.port;document.getElementById('f_user').value=n.user||'';
     document.getElementById('f_pass').value=n.pass||'';document.getElementById('f_enabled').checked=!!n.enabled;
     document.getElementById('f_oci_account').value=n.oci_account||'';
@@ -1586,6 +1679,37 @@ class Handler(BaseHTTPRequestHandler):
             self._send_json({"ok": True, "count": len(insts),
                              "sample": [i.get("displayName", "")
                                         for i in insts[:5]]})
+            return
+
+        if u.path == "/api/cloudflare/status":
+            self._send_json({"ok": True, "configured": bool(load_cf_token())})
+            return
+
+        if u.path == "/api/cloudflare/token":
+            token = str(body.get("token", "")).strip()
+            if not token:
+                self._send_json({"ok": False, "error": "Token 不能为空"})
+                return
+            with _lock:
+                save_cf_token(token)
+            self._send_json({"ok": True})
+            return
+
+        if u.path == "/api/cloudflare/verify":
+            if CloudflareClient is None:
+                self._send_json({"ok": False, "error": "服务器上缺少 cloudflare.py"})
+                return
+            token = load_cf_token()
+            if not token:
+                self._send_json({"ok": False, "error": "先填 Token 再验证"})
+                return
+            try:
+                st = CloudflareClient(token).verify_token()
+                self._send_json({"ok": True, "status": st})
+            except CfError as e:
+                self._send_json({"ok": False, "error": str(e)})
+            except Exception as e:
+                self._send_json({"ok": False, "error": str(e)})
             return
 
         if u.path == "/api/rotate":

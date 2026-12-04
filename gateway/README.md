@@ -71,8 +71,8 @@ AZ1 的 socks5 那行填面板状态卡给的 AZ1 填法，形如
 面板把 CloudManager 的 CHANGEIP 步骤搬了过来（`oci_client.py`，
 OCI REST 签名，不用 oci SDK）：实例须 RUNNING → 找主私有 IP →
 删临时公网 IP（保留 IP 拒绝）→ 建新临时 IP → 节点主机改成新 IP →
-重启网关 → 测通。没搬 Cloudflare DNS 那步：换完节点地址就是
-新 IP，不再是域名。
+重启网关 → 测通。节点里填了“域名”且面板配了 Cloudflare Token
+的，换完还会自动把该域名的 A 记录改成新 IP（见下面）。
 
 - **OCI 账号**：面板里“OCI 账号”卡手动录入（别名、区域、租户
   OCID、用户 OCID、指纹、私钥 PEM），只存本机
@@ -94,13 +94,24 @@ OCI REST 签名，不用 oci SDK）：实例须 RUNNING → 找主私有 IP →
   自动重试；换 IP 记录留在面板里。
 - **保护**：换之前先读实例和当前公网 IP，保留 IP 和网关本机那台
   直接拒绝；有连接在用时不换；每节点一把锁。
+- **Cloudflare 域名（可选）**：节点里填“域名”（如
+  `node1.example.com`），面板“Cloudflare”卡里填 API Token
+  （权限 `Zone:DNS:Edit` + `Zone:Zone:Read`，“Edit zone DNS”
+  模板就带这两个），Token 只存本机 `cloudflare.json`（600
+  权限），保存后不再回显，卡里有“验证”按钮。换 IP 成功后自动
+  把该域名的 A 记录改成新 IP（没有就新建一条；代理状态和 TTL
+  保持原样；已经是新 IP 就不动）。没填域名或没配 Token 的节点
+  不受影响；DNS 更新失败不影响换 IP 本身，结果写在换 IP 的返回
+  信息和换 IP 记录里。实现在 `cloudflare.py`（纯标准库），
+  测试见 `test_cloudflare.py`（mock API，7 项）。
 
 ## 加节点
 
 首选面板里加。手动加也行：改服务器
 `/opt/az1-gateway/upstreams.json` 的 `upstreams`（每行
 `{"name": ..., "host": ..., "port": ..., "user": ..., "pass": ...,
-"enabled": true}`，无账号密码写 null），然后
+"enabled": true}`，无账号密码写 null；换 IP 后要自动改域名的
+再加 `"domain": "node1.example.com"`），然后
 `systemctl restart az1-gateway`。
 
 ## HY2 前端（可选）
@@ -119,6 +130,7 @@ sing-box 的 hysteria2 inbound 认用户只认**密码串**，不拆
 
 ```bash
 cd gateway && python3 test_gateway.py
+cd gateway && python3 test_cloudflare.py  # Cloudflare DNS（mock API）
 ```
 
 本地起两个 forwarder + 一个网关，验证：同后缀落同一上游、
