@@ -49,7 +49,9 @@ OCI 换 IP 额外需要 `cryptography`（pip）或 `openssl` 命令，二选一�
 节点增删改 + 启用/停用（协议固定 socks5）、单个节点测出口 IP
 （经该节点 SOCKS5 连 api.ipify.org）、表单值不保存直接测、
 session 预览（和网关同一规则 sha256 % 启用节点数）、改密码。
-改密码后所有登录态失效。
+改密码后所有登录态失效。页面每 30 秒自动刷新一次状态、节点
+表和换 IP 记录（App 或别处改了配置也能同步显示，状态卡里有
+“刷新 HH:MM:SS”）；刷新只重绘表格和状态，不动正在填的表单。
 
 状态卡另有三行复制：AZ1 填法（`host:port:az1gw:密码`）、通用
 SOCKS5（`socks5://az1gw-rand:密码@host:port`，随机口）、HY2 随机

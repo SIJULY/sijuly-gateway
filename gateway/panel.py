@@ -900,7 +900,8 @@ function load(){
     var st=document.getElementById('status');
     st.innerHTML='<span class="pill '+(j.gateway_active?'ok':'bad')+'">网关 '+(j.gateway_active?'运行中':'未运行')+'</span>'
       +'<span class="pill mut">监听 '+esc(j.listen_port)+'</span>'
-      +'<span class="pill mut">节点 '+j.enabled_count+'/'+j.node_count+' 启用</span>';
+      +'<span class="pill mut">节点 '+j.enabled_count+'/'+j.node_count+' 启用</span>'
+      +'<span class="pill mut">刷新 '+new Date().toLocaleTimeString()+'</span>';
     document.getElementById('az1line').textContent=j.az1_line;
     document.getElementById('socks5line').textContent=j.socks5_line||'';
     document.getElementById('hy2line').textContent=j.hy2_line||'';
@@ -961,7 +962,8 @@ function loadRotate(){
     if(!j.ok)return;
     rotateInfo={};
     (j.nodes||[]).forEach(function(r){rotateInfo[r.name]=r;});
-    document.getElementById('idle_minutes').value=j.idle_minutes;
+    var im=document.getElementById('idle_minutes');
+    if(document.activeElement!==im)im.value=j.idle_minutes;
     document.getElementById('rotatetoken').textContent='精确触发 token：'+j.rotate_token;
     document.getElementById('webhookhint').textContent='POST /api/account_finished {"token":"'+j.rotate_token+'","suffix":"<一号一 IP 的后缀>"}';
     var tb=document.getElementById('rothist');tb.innerHTML='';
@@ -1162,6 +1164,9 @@ function changePw(){
   });
 }
 load();
+// 每 30 秒自动刷新一次状态、节点表和换 IP 记录（App 或别处改了配置也能同步显示）。
+// 只重绘表格和状态，不动正在填的表单；空闲分钟数那栏正在输入时不覆盖。
+setInterval(load,30000);
 </script></body></html>"""
 
 
@@ -1329,6 +1334,11 @@ class Handler(BaseHTTPRequestHandler):
                              "rotate_token": get_rotate_token(),
                              "nodes": rows,
                              "history": state.get("history", [])[:20]})
+            return
+        if u.path == "/api/cloudflare/status":
+            if not self._need_auth():
+                return
+            self._send_json({"ok": True, "configured": bool(load_cf_token())})
             return
         self._send_json({"ok": False, "error": "not found"}, 404)
 
@@ -1679,10 +1689,6 @@ class Handler(BaseHTTPRequestHandler):
             self._send_json({"ok": True, "count": len(insts),
                              "sample": [i.get("displayName", "")
                                         for i in insts[:5]]})
-            return
-
-        if u.path == "/api/cloudflare/status":
-            self._send_json({"ok": True, "configured": bool(load_cf_token())})
             return
 
         if u.path == "/api/cloudflare/token":
